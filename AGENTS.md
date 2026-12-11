@@ -28,8 +28,10 @@ decision in a way that the project's development over time can be understood.
 
 - Before completing a task, launch kicad and verify the feature works.
 
-- Open pull requests as drafts by default, with `master` as the base. Include a
-  summary and the test results in the pull request description.
+- Open a pull request, including a draft, only when the user explicitly asks
+  for one. Continue iterating, committing, and pushing on the feature branch
+  while awaiting that request. When requested, open a draft against `master`
+  by default and include a summary and the test results in the description.
 
 - Before merging, run unit and functional tests and verify that the project's
   `project_log.md` is up to date. Merge through GitHub after the pull request is

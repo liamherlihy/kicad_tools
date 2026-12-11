@@ -8,3 +8,4 @@
 - Added a KiCad IPC tool for single-ended and differential via impedance. Kept the estimator callable outside KiCad, recorded the model and references in `architecture.md`, and used a per-board SQLite history to flag results after a via move or stackup change.
 - Added the KiCad Tools toolbar launcher and hosted Via Impedance in its first tab so future tools can share the window and board connection. Added a regression check for the plugin identifier rules used by KiCad at registration.
 - Started a KiCad integration issue log and added a workflow rule to consult and maintain it during future tool development.
+- Updated the workflow to iterate on feature branches and open pull requests, including drafts, only on explicit request.

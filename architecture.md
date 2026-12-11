@@ -4,6 +4,8 @@
 
 Build KiCad analysis tools that can support an autorouting orchestrator informed by electrical constraints and board design data.
 
+Maintain this inventory throughout feature-branch iterations so compatibility and reuse decisions are documented before a pull request is requested.
+
 ## Implemented features and integration
 
 ### KiCad Tools launcher
