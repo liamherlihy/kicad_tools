@@ -1,0 +1,74 @@
+from dataclasses import replace
+import json
+from pathlib import Path
+import sqlite3
+import tempfile
+import unittest
+
+from plugins.kicad_tools.via_impedance import history
+from plugins.kicad_tools.via_impedance.model import Copper, Dielectric, Via, estimate, stale_reasons
+
+
+STACKUP = (
+    Copper(1, "F.Cu", 35_000),
+    Copper(2, "In1.Cu", 35_000, (Dielectric(200_000, 4.0),)),
+    Copper(3, "In2.Cu", 35_000, (Dielectric(900_000, 4.0),)),
+    Copper(4, "B.Cu", 35_000, (Dielectric(200_000, 4.0),)),
+)
+VIA = Via("via-a", 0, 0, "P", 250_000, 500_000, 1, 4)
+
+
+class ViaImpedanceTests(unittest.TestCase):
+    def test_manifest_uses_kicads_runtime_identifier_format(self):
+        manifest = Path(__file__).resolve().parents[1] / "plugins" / "kicad_tools" / "plugin.json"
+        identifier = json.loads(manifest.read_text(encoding="utf-8"))["identifier"]
+        # KiCad's runtime applies a stricter reverse-DNS check than its JSON schema.
+        self.assertRegex(identifier, r"^[a-zA-Z]{2,}(\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?){2,}$")
+
+    def test_coax_reference_and_internal_layer_stub(self):
+        record = estimate(STACKUP, [VIA], [1, 3], [2, 4], 0.8)
+        self.assertAlmostEqual(record["per_via_ohms"], 34.894524294170424)
+        self.assertAlmostEqual(record["signal_length_mm"], 1.17)
+        self.assertEqual(record["stub_lengths_mm"], [0.0, 0.235])
+
+    def test_symmetric_pair_reference(self):
+        first = replace(VIA, drill_nm=300_000)
+        second = replace(first, uuid="via-b", net="N", x_nm=750_000)
+        record = estimate(STACKUP, [second, first], [1, 4], [2, 3], 0.7, 1.5)
+        self.assertEqual([via["uuid"] for via in record["vias"]], ["via-a", "via-b"])
+        self.assertAlmostEqual(record["differential_ohms"], 85.60710319434659)
+        self.assertAlmostEqual(record["per_via_ohms"], 42.8035515971733)
+        with self.assertRaisesRegex(ValueError, "span both pads"):
+            estimate(STACKUP, [second, first], [1, 4], [2, 3], 0.7, 1.2)
+
+    def test_stale_when_either_pair_member_moves_or_stackup_changes(self):
+        second = replace(VIA, uuid="via-b", net="N", x_nm=750_000)
+        record = estimate(STACKUP, [VIA, second], [1, 4], [2, 3], 0.7, 1.5)
+        self.assertEqual(stale_reasons(record, {VIA.uuid: VIA, second.uuid: second}, STACKUP), [])
+        moved = replace(second, x_nm=800_000)
+        changed = (*STACKUP[:3], replace(STACKUP[-1], thickness_nm=38_000))
+        self.assertEqual(stale_reasons(record, {VIA.uuid: VIA, second.uuid: moved}, changed),
+                         ["stackup changed", "N via moved"])
+        self.assertEqual(stale_reasons(record, {VIA.uuid: VIA}, STACKUP), ["N via missing"])
+
+    def test_history_preserves_old_calculations_and_reads_latest(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "Board.via-impedance.sqlite3"
+            self.assertEqual(history.latest(path), [])
+            record = estimate(STACKUP, [VIA], [1, 4], [2, 3], 0.8)
+            history.append(path, record)
+            self.assertEqual(history.latest(path), [record])
+            moved = replace(VIA, x_nm=1)
+            updated = estimate(STACKUP, [moved], [1, 4], [2, 3], 0.9)
+            history.append(path, updated)
+            self.assertEqual(history.latest(path), [updated])
+            self.assertEqual(stale_reasons(history.latest(path)[0], {moved.uuid: moved}, STACKUP), [])
+            connection = sqlite3.connect(path)
+            try:
+                self.assertEqual(connection.execute("SELECT COUNT(*) FROM analyses").fetchone()[0], 2)
+            finally:
+                connection.close()
+
+
+if __name__ == "__main__":
+    unittest.main()
