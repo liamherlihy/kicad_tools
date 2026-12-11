@@ -1,0 +1,27 @@
+# Repository development rules
+- Develop on feature branches and merge into `master` through GitHub pull requests.
+
+- Work each new major tool feautre must be on it's own branch named feature/<tool_feature_name>. Before starting 
+any work, verify the branch exists both locally and on the remote. If the branch
+does not exist in both locations, prompt the user on if you should create the branches
+and don't proceed until they provide an answer.
+
+- Never commit runtime databases or credentials.
+
+- Keep a project_log.md file. This file tracks changes, trades, and design
+decision in a way that the project's development over time can be understood.
+
+# Repository workflow
+
+- Before completing a task, launch kicad and verify the feature works.
+
+- Open pull requests as drafts by default, with `master` as the base. Include a
+  summary and the test results in the pull request description.
+
+- Before merging, run unit and functional tests and verify that the project's
+  `project_log.md` is up to date. Merge through GitHub after the pull request is
+  ready for review and all required CI checks pass.
+
+- Commit each completed task and push it to the configured GitHub remote
+`origin`. Keep unrelated work out of the commit.
+
