@@ -1,4 +1,5 @@
 from dataclasses import replace
+import json
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -18,6 +19,12 @@ VIA = Via("via-a", 0, 0, "P", 250_000, 500_000, 1, 4)
 
 
 class ViaImpedanceTests(unittest.TestCase):
+    def test_manifest_uses_kicads_runtime_identifier_format(self):
+        manifest = Path(__file__).resolve().parents[1] / "plugins" / "kicad_tools" / "plugin.json"
+        identifier = json.loads(manifest.read_text(encoding="utf-8"))["identifier"]
+        # KiCad's runtime applies a stricter reverse-DNS check than its JSON schema.
+        self.assertRegex(identifier, r"^[a-zA-Z]{2,}(\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?){2,}$")
+
     def test_coax_reference_and_internal_layer_stub(self):
         record = estimate(STACKUP, [VIA], [1, 3], [2, 4], 0.8)
         self.assertAlmostEqual(record["per_via_ohms"], 34.894524294170424)

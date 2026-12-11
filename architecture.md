@@ -8,7 +8,7 @@ Build KiCad analysis tools that can support an autorouting orchestrator informed
 
 ### KiCad Tools launcher
 
-One PCB Editor action in `plugins/kicad_tools` opens a modeless window with a tab for each tool. `plugin.py` owns the IPC connection and the tabbed window. Each analysis tab receives the open board from the launcher and owns its UI and calculation workflow. The first tab is Via Impedance.
+One PCB Editor action in `plugins/kicad_tools` opens a modeless window with a tab for each tool. The plugin registers as `com.liamherlihy.kicad-tools`. `plugin.py` owns the IPC connection and the tabbed window. Each analysis tab receives the open board from the launcher and owns its UI and calculation workflow. The first tab is Via Impedance.
 
 ### Via impedance
 

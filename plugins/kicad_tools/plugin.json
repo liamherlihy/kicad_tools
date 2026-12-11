@@ -1,6 +1,6 @@
 {
   "$schema": "https://go.kicad.org/api/schemas/v1",
-  "identifier": "com.liamherlihy.kicad_tools",
+  "identifier": "com.liamherlihy.kicad-tools",
   "name": "KiCad Tools",
   "description": "Open the electrical analysis tools for the current board.",
   "runtime": {"type": "python", "min_version": "3.9"},
