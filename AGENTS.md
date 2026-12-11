@@ -22,6 +22,10 @@ decision in a way that the project's development over time can be understood.
   feature can reuse and recommend any design changes that would improve
   compatibility or avoid duplicate implementations before starting work.
 
+- Consult `kicad_issues.md` before working on a KiCad integration. Record new
+  KiCad issues there as they occur, including the affected version, symptom,
+  confirmed cause when known, and the verified fix or workaround.
+
 - Before completing a task, launch kicad and verify the feature works.
 
 - Open pull requests as drafts by default, with `master` as the base. Include a

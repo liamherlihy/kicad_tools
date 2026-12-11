@@ -10,6 +10,8 @@ Build KiCad analysis tools that can support an autorouting orchestrator informed
 
 One PCB Editor action in `plugins/kicad_tools` opens a modeless window with a tab for each tool. The plugin registers as `com.liamherlihy.kicad-tools`. `plugin.py` owns the IPC connection and the tabbed window. Each analysis tab receives the open board from the launcher and owns its UI and calculation workflow. The first tab is Via Impedance.
 
+KiCad version-specific integration issues and verified workarounds are recorded in [kicad_issues.md](kicad_issues.md).
+
 ### Via impedance
 
 The Via Impedance tab in `plugins/kicad_tools/via_impedance` reads selected vias and the live board stackup over KiCad IPC. `board_adapter.py` maps KiCad items to immutable `Via`, `Copper`, and `Dielectric` inputs. `model.estimate()` and `model.stale_reasons()` use standard Python and can run outside KiCad. A future routing service can pass candidate geometry to the same model and use the result and its assumptions to compare transitions.
