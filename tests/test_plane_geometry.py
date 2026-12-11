@@ -32,11 +32,19 @@ class PlaneGeometryTests(unittest.TestCase):
         right = rectangle(700_000, -300_000, 1_300_000, 300_000)
         shared = rectangle(-300_000, -400_000, 1_300_000, 400_000)
         plane_holes = filled_plane_holes([(2, "VCC", OUTLINE, [left, right]), (3, "GND", OUTLINE, [shared])])
-        separate, common = measure_antipads(plane_holes, STACKUP, [SECOND, FIRST], [1, 4], [2, 3])
+        separate, common = measure_antipads(plane_holes, STACKUP, [SECOND, FIRST], [1, 4], [2, 3], include_profile=True)
         self.assertGreater(separate.diameters_mm[1], separate.diameters_mm[0])
         self.assertGreater(separate.diameters_mm[1], 0.6)
         self.assertAlmostEqual(common.width_mm, 0.8)
         self.assertAlmostEqual(common.length_mm, 1.6)
+        self.assertEqual(separate.profile_gaps_mm, ((-0.25, 0.25), (0.7, 1.3)))
+        self.assertEqual(common.profile_gaps_mm, ((-0.3, 1.3),))
+
+    def test_single_via_profile_preserves_off_center_plane_gap(self):
+        hole = rectangle(-250_000, -300_000, 450_000, 300_000)
+        plane = filled_plane_holes([(2, "VCC", OUTLINE, [hole])])
+        opening, = measure_antipads(plane, STACKUP, [FIRST], [1, 4], [2, 2], include_profile=True)
+        self.assertEqual(opening.profile_gaps_mm, ((-0.25, 0.45),))
 
     def test_missing_reference_opening_is_reported(self):
         hole = rectangle(-250_000, -250_000, 250_000, 250_000)

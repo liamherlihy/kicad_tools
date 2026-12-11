@@ -22,6 +22,12 @@ The Via Impedance tab in `plugins/kicad_tools/via_impedance` reads selected vias
 
 The window checks the most recent record for each via or pair on open and every two seconds while open. It compares the saved UUIDs, locations, via geometry, nets, stackup, model version, and measured antipads with live input. A missing or changed member makes the pair result stale. The reading uses KiCad's current fill, so refill after layout edits before recalculating. Manual-input records remain in history and appear stale until remeasured. KiCad stays editable while the window is open.
 
+### Via profile
+
+The Via Impedance tab builds a cross-section from the current calculation and opens it in a resizable window. `profile_data.py` uses the same copper depths and dielectric intervals as the model. `plane_geometry.py` supplies the actual filled-plane cut limits along board X for a single via or along the axis between the two via centers. The calculation logs those cut limits beside the impedance inputs so display data and the estimate come from the same snapshot.
+
+The drawing labels the selected signal entry and exit, the reference layers and zone nets, and the widths of the antipad cuts. It shows nominal lands at selected connected layers and retains additional lands when the KiCad via padstack specifies them. Barrel wall thickness is schematic, and the horizontal and depth scales fit the window independently. [KiCad PCB Editor guide, via padstacks](https://docs.kicad.org/10.0/en/pcbnew/pcbnew.pdf#page=77)
+
 ### Impedance equations and references
 
 Model `layered-quasi-tem-v2` estimates a lossless, quasi-static impedance for uniform plated through-hole vias. The two selected reference layers need enclosed openings in their filled copper. The tool also measures any enclosing plane openings between the selected signal layers. A differential pair can have two separate openings on one layer and a shared opening on another. A single opening uses radial clearances around the via barrel. A shared opening uses chords through the pair midpoint, along and perpendicular to the pair axis.

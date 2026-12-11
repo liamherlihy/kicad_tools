@@ -8,6 +8,7 @@ import unittest
 
 from plugins.kicad_tools.via_impedance import history
 from plugins.kicad_tools.via_impedance.model import Antipad, Copper, Dielectric, Via, estimate, stale_reasons
+from plugins.kicad_tools.via_impedance.profile_data import build_profile
 
 
 STACKUP = (
@@ -67,6 +68,21 @@ class ViaImpedanceTests(unittest.TestCase):
     def test_manual_records_need_recalculation_with_measured_openings(self):
         record = estimate(STACKUP, [VIA], [1, 4], [2, 3], 0.8)
         self.assertEqual(stale_reasons(record, {VIA.uuid: VIA}, STACKUP), ["impedance model changed"])
+
+    def test_profile_uses_physical_depths_and_selected_signal_direction(self):
+        via = replace(VIA, land_mode="ends-and-connected")
+        openings = (replace(ANTIPADS[0], profile_gaps_mm=((-0.25, 0.50),)), ANTIPADS[1])
+        record = estimate(STACKUP, [via], [4, 2], [3, 1], antipads=(
+            *openings, Antipad(1, "REF", (0.8,))))
+        profile = build_profile(STACKUP, record)
+        self.assertEqual([layer.signal_role for layer in profile.layers], ["", "Signal exit", "", "Signal entry"])
+        self.assertEqual([layer.land_indexes for layer in profile.layers], [(0,), (0,), (), (0,)])
+        self.assertEqual(profile.layers[1].gaps_mm, ((-0.25, 0.50),))
+        self.assertAlmostEqual(profile.vias[0].top_mm, 0.0)
+        self.assertAlmostEqual(profile.vias[0].bottom_mm, 1.44)
+        self.assertAlmostEqual(profile.board_thickness_mm, 1.44)
+        self.assertEqual(stale_reasons(record, {via.uuid: via}, STACKUP, (
+            *ANTIPADS, Antipad(1, "REF", (0.8,)))), [])
 
     def test_history_preserves_old_calculations_and_reads_latest(self):
         with tempfile.TemporaryDirectory() as folder:

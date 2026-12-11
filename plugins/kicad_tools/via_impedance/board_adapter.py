@@ -5,12 +5,15 @@ from pathlib import Path
 
 from kipy.board_types import Via as KiCadVia
 from kipy.proto.board.board_pb2 import BSLT_COPPER, BSLT_DIELECTRIC
-from kipy.proto.board.board_types_pb2 import PST_NORMAL, VT_THROUGH, ZT_COPPER
+from kipy.proto.board.board_types_pb2 import (PST_NORMAL, ULR_KEEP, ULR_REMOVE_EXCEPT_START_AND_END,
+                                             ULR_START_END_ONLY, VT_THROUGH, ZT_COPPER)
 from kipy.proto.common.types import KIID, KiCadObjectType
 
 from .model import Copper, Dielectric, Via
 from .plane_geometry import filled_plane_holes
 
+LAND_MODES = {ULR_KEEP: "all", ULR_REMOVE_EXCEPT_START_AND_END: "ends-and-connected",
+              ULR_START_END_ONLY: "ends"}
 
 def history_path(board):
     if not board.name:
@@ -53,7 +56,8 @@ def snapshot(via):
                  and not padstack.proto.secondary_drill.diameter.x_nm
                  and not padstack.proto.tertiary_drill.diameter.x_nm)
     return Via(via.id.value, via.position.x, via.position.y, via.net.name, via.drill_diameter,
-               pad_nm, drill.start_layer, drill.end_layer, supported)
+               pad_nm, drill.start_layer, drill.end_layer, supported,
+               LAND_MODES.get(padstack.unconnected_layer_removal, "connected"))
 
 
 def selected_vias(board):

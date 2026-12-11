@@ -10,3 +10,4 @@
 - Started a KiCad integration issue log and added a workflow rule to consult and maintain it during future tool development.
 - Updated the workflow to iterate on feature branches and open pull requests, including drafts, only on explicit request.
 - Replaced manual antipad inputs with per-layer measurements from filled copper. Added a layered quasi-static estimate and made stored results stale when the measured plane openings change.
+- Added the Via Profile window to show the calculated stackup, signal entry and exit, through-hole barrels, retained lands, and asymmetric or shared antipad cuts.

@@ -41,10 +41,11 @@ def measurement_layers(stackup, signal_layers, reference_layers):
     return set(reference_layers) | {layer.layer_id for layer in stackup[start + 1:end]}
 
 
-def measure_antipads(plane_holes, stackup, vias, signal_layers, reference_layers):
+def measure_antipads(plane_holes, stackup, vias, signal_layers, reference_layers, *, include_profile=False):
     """Measure the two selected reference planes and any enclosing planes between signal layers."""
     vias = sorted(vias, key=lambda via: via.uuid)
     centers = [Point(via.x_nm, via.y_nm) for via in vias]
+    axis = section_axis(vias)
     required = set(reference_layers)
     candidate_layers = measurement_layers(stackup, signal_layers, reference_layers)
     openings = []
@@ -68,12 +69,16 @@ def measure_antipads(plane_holes, stackup, vias, signal_layers, reference_layers
 
         _, net, holes = min(options, key=lambda option: (option[0], option[1]))
         if len(holes) == 2 and holes[0] is holes[1]:
-            width, length = opening_extents(holes[0], vias)
-            openings.append(Antipad(layer.layer_id, net, width_mm=width, length_mm=length))
+            width, chord = shared_opening(holes[0], centers, axis)
+            gaps = (chord_interval(chord, centers[0], axis),) if include_profile else ()
+            openings.append(Antipad(layer.layer_id, net, width_mm=width, length_mm=mm(chord.length),
+                                    profile_gaps_mm=gaps))
         else:
             diameters = tuple(equivalent_diameter(hole, center, via.drill_nm)
                               for hole, center, via in zip(holes, centers, vias))
-            openings.append(Antipad(layer.layer_id, net, diameters_mm=diameters))
+            gaps = tuple(chord_interval(local_chord(hole, center, axis), centers[0], axis)
+                         for hole, center in zip(holes, centers)) if include_profile else ()
+            openings.append(Antipad(layer.layer_id, net, diameters_mm=diameters, profile_gaps_mm=gaps))
     return openings
 
 
@@ -87,19 +92,31 @@ def equivalent_diameter(hole, center, drill_nm):
     return mm(drill_nm * exp(1 / inverse_clearance))
 
 
-def opening_extents(hole, vias):
+def section_axis(vias):
+    if len(vias) == 1:
+        return 1, 0
     first, second = vias
     dx, dy = second.x_nm - first.x_nm, second.y_nm - first.y_nm
     pitch = hypot(dx, dy)
     if pitch == 0:
         raise ValueError("Differential vias need distinct positions.")
-    axis = (dx / pitch, dy / pitch)
-    midpoint = Point((first.x_nm + second.x_nm) / 2, (first.y_nm + second.y_nm) / 2)
+    return dx / pitch, dy / pitch
+
+
+def shared_opening(hole, centers, axis):
+    first, second = centers
+    midpoint = Point((first.x + second.x) / 2, (first.y + second.y) / 2)
     along = local_chord(hole, midpoint, axis)
-    if any(along.distance(Point(via.x_nm, via.y_nm)) > 0.5 for via in vias):
+    if any(along.distance(center) > 0.5 for center in centers):
         raise ValueError("The shared antipad has copper between the vias along their centerline.")
     across = local_chord(hole, midpoint, (-axis[1], axis[0]))
-    return mm(across.length), mm(along.length)
+    return mm(across.length), along
+
+
+def chord_interval(chord, origin, axis):
+    start, end = (mm((x - origin.x) * axis[0] + (y - origin.y) * axis[1])
+                  for x, y in (chord.coords[0], chord.coords[-1]))
+    return min(start, end), max(start, end)
 
 
 def local_chord(hole, center, axis):

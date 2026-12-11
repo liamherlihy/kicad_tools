@@ -9,6 +9,8 @@ import wx
 from . import board_adapter, history
 from .model import NM_PER_MM, estimate, stale_reasons
 from .plane_geometry import measure_antipads, measurement_layers
+from .profile_data import build_profile
+from .profile_view import ViaProfileWindow
 
 ERRORS = (ApiError, GEOSException, OSError, ValueError, sqlite3.Error)
 
@@ -47,6 +49,7 @@ class ViaImpedancePanel(wx.Panel):
         self.stackup = ()
         self.vias = {}
         self.plane_cache = {}
+        self.profile = None
         layout = wx.BoxSizer(wx.VERTICAL)
 
         load = wx.Button(self, label="Read selected vias")
@@ -70,7 +73,13 @@ class ViaImpedancePanel(wx.Panel):
         self.calculate_button = wx.Button(self, label="Calculate and save")
         self.calculate_button.Disable()
         self.calculate_button.Bind(wx.EVT_BUTTON, self.calculate)
-        layout.Add(self.calculate_button, 0, wx.ALL, 12)
+        self.profile_button = wx.Button(self, label="View via profile…")
+        self.profile_button.Disable()
+        self.profile_button.Bind(wx.EVT_BUTTON, self.show_profile)
+        actions = wx.BoxSizer(wx.HORIZONTAL)
+        actions.Add(self.calculate_button, 0, wx.RIGHT, 8)
+        actions.Add(self.profile_button, 0)
+        layout.Add(actions, 0, wx.ALL, 12)
         self.result = wx.TextCtrl(self, style=wx.TE_READONLY | wx.TE_MULTILINE, size=(-1, 140))
         layout.Add(self.result, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, 12)
 
@@ -95,6 +104,8 @@ class ViaImpedancePanel(wx.Panel):
 
     def load_selection(self, event=None):
         self.calculate_button.Disable()
+        self.profile_button.Disable()
+        self.profile = None
         self.result.ChangeValue("")
         self.vias = {}
         if self.log_path is None:
@@ -126,6 +137,8 @@ class ViaImpedancePanel(wx.Panel):
             self.Layout()
 
     def calculate(self, event=None):
+        self.profile_button.Disable()
+        self.profile = None
         try:
             current = board_adapter.read_vias(self.board, self.vias)
             stackup = board_adapter.read_stackup(self.board)
@@ -139,12 +152,15 @@ class ViaImpedancePanel(wx.Panel):
             references = (entry_reference, exit_reference)
             layers = measurement_layers(stackup, signal, references)
             plane_holes = board_adapter.read_plane_holes(self.board, layers, self.plane_cache)
-            antipads = measure_antipads(plane_holes, stackup, current.values(), signal, references)
+            antipads = measure_antipads(plane_holes, stackup, current.values(), signal, references, include_profile=True)
             record = estimate(stackup, current.values(), signal, references, antipads=antipads)
+            profile = build_profile(stackup, record)
             history.append(self.log_path, record)
         except ERRORS as error:
             self.result.ChangeValue(str(error))
             return
+        self.profile = profile
+        self.profile_button.Enable()
         top, bottom = record["stub_lengths_mm"]
         layer_openings = {opening["layer_id"]: opening for opening in record["plane_antipads"]}
         measurements = [f"{layer.name} ({layer_openings[layer.layer_id]['net']})  ·  "
@@ -155,6 +171,10 @@ class ViaImpedancePanel(wx.Panel):
                                 f"Stubs {top:.3f} / {bottom:.3f} mm  ·  εr {record['epsilon_r']:.3f}\n\n"
                                 + "\n".join(measurements))
         self.refresh_history(plane_holes=plane_holes, measured_layers=layers)
+
+    def show_profile(self, _event):
+        if self.profile is not None:
+            ViaProfileWindow(self.GetTopLevelParent(), self.profile).Show()
 
     def refresh_history(self, event=None, *, plane_holes=None, measured_layers=()):
         if self.log_path is None:

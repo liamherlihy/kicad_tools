@@ -37,6 +37,7 @@ class Via:
     first_layer: int
     last_layer: int
     supported: bool = True
+    land_mode: str = "connected"
 
 
 @dataclass(frozen=True)
@@ -47,6 +48,25 @@ class Antipad:
     diameters_mm: tuple[float, ...] = ()
     width_mm: float | None = None
     length_mm: float | None = None
+    profile_gaps_mm: tuple[tuple[float, float], ...] = ()
+
+
+def stackup_geometry(stackup):
+    """Return copper centers and dielectric intervals measured from the first copper center."""
+    depths_nm = [0]
+    dielectric_sections = []
+    for upper, lower in zip(stackup, stackup[1:]):
+        gap = sum(material.thickness_nm for material in lower.dielectric_above)
+        if gap <= 0 or any(material.thickness_nm < 0 for material in lower.dielectric_above):
+            raise ValueError(f"Enter the physical dielectric thickness above {lower.name} in KiCad.")
+        bottom = depths_nm[-1] + upper.thickness_nm / 2
+        for material in lower.dielectric_above:
+            top = bottom
+            bottom += material.thickness_nm
+            if bottom > top:
+                dielectric_sections.append((top, bottom, material))
+        depths_nm.append(bottom + lower.thickness_nm / 2)
+    return depths_nm, dielectric_sections
 
 
 def estimate(stackup, vias, signal_layers, reference_layers, antipad_width_mm=None,
@@ -75,19 +95,7 @@ def estimate(stackup, vias, signal_layers, reference_layers, antipad_width_mm=No
     if via.drill_nm <= 0 or via.pad_nm < via.drill_nm:
         raise ValueError("The via needs valid drill and pad diameters.")
 
-    depths_nm = [0]
-    dielectric_sections = []
-    for upper, lower in zip(stackup, stackup[1:]):
-        gap = sum(material.thickness_nm for material in lower.dielectric_above)
-        if gap <= 0 or any(material.thickness_nm < 0 for material in lower.dielectric_above):
-            raise ValueError(f"Enter the physical dielectric thickness above {lower.name} in KiCad.")
-        bottom = depths_nm[-1] + upper.thickness_nm / 2
-        for material in lower.dielectric_above:
-            top = bottom
-            bottom += material.thickness_nm
-            if bottom > top:
-                dielectric_sections.append((top, bottom, material.epsilon_r))
-        depths_nm.append(bottom + lower.thickness_nm / 2)
+    depths_nm, dielectric_sections = stackup_geometry(stackup)
 
     materials = [material for layer in stackup[start + 1:end + 1]
                  for material in layer.dielectric_above if material.thickness_nm > 0]
@@ -147,6 +155,8 @@ def estimate(stackup, vias, signal_layers, reference_layers, antipad_width_mm=No
         "antipad_width_mm": antipad_width_mm,
         "antipad_length_mm": antipad_length_mm,
         "plane_antipads": antipad_snapshot(antipads or ()),
+        "profile_gaps_mm": {str(opening.layer_id): [list(gap) for gap in opening.profile_gaps_mm]
+                            for opening in antipads or () if opening.profile_gaps_mm},
         "pitch_mm": pitch_mm,
         "epsilon_r": epsilon_r,
         "signal_length_mm": (depths_nm[end] - depths_nm[start]) / NM_PER_MM,
@@ -181,8 +191,8 @@ def layered_impedances(planes, sections, start_nm, end_nm, drill_mm, pitch_mm):
     inductance = [0.0] * (1 if pitch_mm is None else 2)
     capacitance = inductance.copy()
     for left, right, (_, opening) in zip(boundaries, boundaries[1:], planes):
-        layers = [(max(0, min(right, end_nm, end) - max(left, start_nm, start)), er)
-                  for start, end, er in sections if start >= start_nm and end <= end_nm]
+        layers = [(max(0, min(right, end_nm, end) - max(left, start_nm, start)), material.epsilon_r)
+                  for start, end, material in sections if start >= start_nm and end <= end_nm]
         thickness = sum(length for length, _ in layers)
         dielectric = sum(length * er for length, er in layers)
         for index, (inductance_factor, clearance) in enumerate(plane_factors(opening, drill_mm, pitch_mm)):
@@ -192,7 +202,8 @@ def layered_impedances(planes, sections, start_nm, end_nm, drill_mm, pitch_mm):
 
 
 def antipad_snapshot(antipads):
-    return [dict(asdict(opening), diameters_mm=list(opening.diameters_mm))
+    return [dict(layer_id=opening.layer_id, net=opening.net, diameters_mm=list(opening.diameters_mm),
+                 width_mm=opening.width_mm, length_mm=opening.length_mm)
             for opening in sorted(antipads, key=lambda opening: opening.layer_id)]
 
 
@@ -218,7 +229,7 @@ def stale_reasons(record, current_vias, stackup, antipads=None):
             continue
         if (saved["x_nm"], saved["y_nm"]) != (current.x_nm, current.y_nm):
             reasons.append(f"{label} via moved")
-        if any(saved[field] != getattr(current, field) for field in (
-                "net", "drill_nm", "pad_nm", "first_layer", "last_layer", "supported")):
+        if any(field in saved and saved[field] != getattr(current, field) for field in (
+                "net", "drill_nm", "pad_nm", "first_layer", "last_layer", "supported", "land_mode")):
             reasons.append(f"{label} via geometry or net changed")
     return reasons
