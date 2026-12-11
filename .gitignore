@@ -1,1 +1,3 @@
 /altium_hybrid_autorouter_product_brief.md
+*.via-impedance.sqlite3*
+__pycache__/

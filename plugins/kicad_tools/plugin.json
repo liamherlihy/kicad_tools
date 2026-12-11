@@ -1,0 +1,19 @@
+{
+  "$schema": "https://go.kicad.org/api/schemas/v1",
+  "identifier": "com.liamherlihy.kicad_tools",
+  "name": "KiCad Tools",
+  "description": "Open the electrical analysis tools for the current board.",
+  "runtime": {"type": "python", "min_version": "3.9"},
+  "actions": [
+    {
+      "identifier": "open-tools",
+      "name": "KiCad Tools",
+      "description": "Open the KiCad Tools window.",
+      "scopes": ["pcb"],
+      "show-button": true,
+      "icons-light": ["icons/tools-24.png", "icons/tools-48.png"],
+      "icons-dark": ["icons/tools-24.png", "icons/tools-48.png"],
+      "entrypoint": "plugin.py"
+    }
+  ]
+}
