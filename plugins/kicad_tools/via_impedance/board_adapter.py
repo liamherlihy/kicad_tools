@@ -1,13 +1,15 @@
 """Read immutable inputs from the open PCB Editor via KiCad IPC."""
 
+from collections import defaultdict
 from pathlib import Path
 
 from kipy.board_types import Via as KiCadVia
 from kipy.proto.board.board_pb2 import BSLT_COPPER, BSLT_DIELECTRIC
-from kipy.proto.board.board_types_pb2 import PST_NORMAL, VT_THROUGH
+from kipy.proto.board.board_types_pb2 import PST_NORMAL, VT_THROUGH, ZT_COPPER
 from kipy.proto.common.types import KIID, KiCadObjectType
 
 from .model import Copper, Dielectric, Via
+from .plane_geometry import filled_plane_holes
 
 
 def history_path(board):
@@ -61,3 +63,43 @@ def selected_vias(board):
 def read_vias(board, ids):
     items = board.get_items_by_id([KIID(value=uuid) for uuid in sorted(ids)])
     return {item.id.value: snapshot(item) for item in items if isinstance(item, KiCadVia)}
+
+
+def read_plane_holes(board, layers, cache=None):
+    shapes_by_layer = defaultdict(list)
+    for zone in board.get_zones():
+        if zone.type != ZT_COPPER or not zone.filled:
+            continue
+        net = zone.net
+        if not net or not net.name:
+            continue
+        for layer, filled in zone.filled_polygons.items():
+            if layer in layers:
+                shapes_by_layer[layer].extend((net.name, shape) for shape in filled)
+
+    planes = {}
+    for layer in layers:
+        shapes = shapes_by_layer.get(layer, ())
+        # Reuse repaired geometry while the editor continues to return the same copper fill.
+        signature = tuple((net, shape.proto.SerializeToString()) for net, shape in shapes)
+        if cache is not None and layer in cache and signature == cache[layer][0]:
+            planes[layer] = cache[layer][1]
+            continue
+        contours = []
+        for net, shape in shapes:
+            outline = line_coordinates(shape.outline)
+            holes = [line_coordinates(hole) for hole in shape.holes]
+            if len(outline) >= 3 and all(len(hole) >= 3 for hole in holes):
+                contours.append((layer, net, outline, holes))
+        planes[layer] = filled_plane_holes(contours).get(layer, [])
+        if cache is not None:
+            cache[layer] = (signature, planes[layer])
+    return planes
+
+
+def line_coordinates(line):
+    nodes = line.nodes
+    if any(not node.has_point for node in nodes):
+        # KiCad serializes zone fills as tessellated rings. An unhandled contour cannot define an opening.
+        return []
+    return [(point.x, point.y) for point in (node.point for node in nodes)]

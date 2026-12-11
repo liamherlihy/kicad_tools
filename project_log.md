@@ -9,3 +9,4 @@
 - Added the KiCad Tools toolbar launcher and hosted Via Impedance in its first tab so future tools can share the window and board connection. Added a regression check for the plugin identifier rules used by KiCad at registration.
 - Started a KiCad integration issue log and added a workflow rule to consult and maintain it during future tool development.
 - Updated the workflow to iterate on feature branches and open pull requests, including drafts, only on explicit request.
+- Replaced manual antipad inputs with per-layer measurements from filled copper. Added a layered quasi-static estimate and made stored results stale when the measured plane openings change.

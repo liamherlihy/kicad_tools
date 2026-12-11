@@ -27,3 +27,13 @@
 
 - **Symptom** The board responded over IPC and KiCad had provisioned the plugin, but `run_action('com.liamherlihy.kicad-tools.open-tools')` returned `RAS_INVALID`.
 - **Workaround and verification** Launch plugins from the PCB Editor's toolbar or external plugins menu. For the scripted smoke test, running the entrypoint in KiCad's managed environment against the isolated editor socket opened the KiCad Tools window.
+
+### A filled zone can carry its holes in the outline contour
+
+- **Symptom** `Zone.filled_polygons` returned no explicit holes for the filled planes on the test board. The contour still encoded the via clearances as loops attached by doubled edges.
+- **Fix and verification** Reconstruct valid polygon rings before measuring openings. Shapely's linework repair recovered 151 holes from the largest filled contour on the test copy. Keep only the polygon output and exclude KiCad teardrop zones from plane measurements.
+
+### Board queries can remain busy after a zone refill
+
+- **Symptom** `refill_zones(block=True)` returned on the test board, and the following board query still received `AS_BUSY`.
+- **Workaround and verification** Wait for a board-specific read such as `get_zones()` to succeed, with a bounded retry on `AS_BUSY`. This allowed the smoke test to measure the new clearance. The tool's monitor retries its board reads on the next timer tick.

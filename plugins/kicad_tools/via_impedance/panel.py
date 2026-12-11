@@ -3,12 +3,14 @@
 import sqlite3
 
 from kipy.errors import ApiError
+from shapely.errors import GEOSException
 import wx
 
 from . import board_adapter, history
 from .model import NM_PER_MM, estimate, stale_reasons
+from .plane_geometry import measure_antipads, measurement_layers
 
-ERRORS = (ApiError, OSError, ValueError, sqlite3.Error)
+ERRORS = (ApiError, GEOSException, OSError, ValueError, sqlite3.Error)
 
 
 def via_label(via):
@@ -21,7 +23,17 @@ def result_label(record):
     differential = record["differential_ohms"]
     if differential is None:
         return f"{per_via:.1f} Ω single-ended"
+    impedances = record.get("via_ohms", {}).values()
+    if impedances:
+        return f"{differential:.1f} Ω differential ({' / '.join(f'{z:.1f} Ω' for z in impedances)} per via)"
     return f"{differential:.1f} Ω differential ({per_via:.1f} Ω odd mode per via)"
+
+
+def opening_label(opening):
+    if opening["diameters_mm"]:
+        diameters = " / ".join(f"⌀{diameter:.3f}" for diameter in opening["diameters_mm"])
+        return f"{diameters} mm equivalent"
+    return f"{opening['width_mm']:.3f} × {opening['length_mm']:.3f} mm shared opening"
 
 
 class ViaImpedancePanel(wx.Panel):
@@ -34,6 +46,7 @@ class ViaImpedancePanel(wx.Panel):
             self.log_path = None
         self.stackup = ()
         self.vias = {}
+        self.plane_cache = {}
         layout = wx.BoxSizer(wx.VERTICAL)
 
         load = wx.Button(self, label="Read selected vias")
@@ -45,21 +58,20 @@ class ViaImpedancePanel(wx.Panel):
         form = wx.FlexGridSizer(cols=2, vgap=6, hgap=12)
         form.AddGrowableCol(1)
         self.layers = [wx.Choice(self) for _ in range(4)]
-        self.width = wx.TextCtrl(self)
-        self.length = wx.TextCtrl(self)
         for label, control in zip(("Signal entry layer", "Signal exit layer", "Entry reference layer",
-                                   "Exit reference layer", "Antipad diameter or width (mm)",
-                                   "Shared oval length (mm, pair only)"),
-                                  (*self.layers, self.width, self.length)):
+                                   "Exit reference layer"), self.layers):
             form.Add(wx.StaticText(self, label=label), 0, wx.ALIGN_CENTER_VERTICAL)
             form.Add(control, 1, wx.EXPAND)
         layout.Add(form, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, 12)
+
+        layout.Add(wx.StaticText(self, label="Refill copper zones after layout changes before measuring."),
+                   0, wx.LEFT | wx.TOP, 12)
 
         self.calculate_button = wx.Button(self, label="Calculate and save")
         self.calculate_button.Disable()
         self.calculate_button.Bind(wx.EVT_BUTTON, self.calculate)
         layout.Add(self.calculate_button, 0, wx.ALL, 12)
-        self.result = wx.TextCtrl(self, style=wx.TE_READONLY | wx.TE_MULTILINE, size=(-1, 70))
+        self.result = wx.TextCtrl(self, style=wx.TE_READONLY | wx.TE_MULTILINE, size=(-1, 140))
         layout.Add(self.result, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, 12)
 
         self.status = wx.StaticText(self, label="Checking saved results…")
@@ -105,10 +117,6 @@ class ViaImpedancePanel(wx.Panel):
                 control.SetItems([layer.name for layer in self.stackup])
                 control.SetSelection(choices.get(layer_id, wx.NOT_FOUND))
 
-            self.width.ChangeValue(str(saved["antipad_width_mm"]) if saved else "")
-            length = saved["antipad_length_mm"] if saved else None
-            self.length.ChangeValue(str(length) if length is not None else "")
-            self.length.Enable(len(vias) == 2)
             self.selection.SetLabel("\n".join(via_label(vars(via)) for via in vias))
             self.calculate_button.Enable()
         except ERRORS as error:
@@ -126,24 +134,29 @@ class ViaImpedancePanel(wx.Panel):
             indexes = [control.GetSelection() for control in self.layers]
             if wx.NOT_FOUND in indexes:
                 raise ValueError("Choose the entry and exit signal and reference layers.")
-            layer_ids = [stackup[index].layer_id for index in indexes]
-            try:
-                width = float(self.width.GetValue())
-                length = float(self.length.GetValue()) if len(current) == 2 else None
-            except ValueError as error:
-                raise ValueError("Enter the antipad dimensions in millimeters.") from error
-            record = estimate(stackup, list(current.values()), layer_ids[:2], layer_ids[2:], width, length)
+            entry, exit, entry_reference, exit_reference = [stackup[index].layer_id for index in indexes]
+            signal = (entry, exit)
+            references = (entry_reference, exit_reference)
+            layers = measurement_layers(stackup, signal, references)
+            plane_holes = board_adapter.read_plane_holes(self.board, layers, self.plane_cache)
+            antipads = measure_antipads(plane_holes, stackup, current.values(), signal, references)
+            record = estimate(stackup, current.values(), signal, references, antipads=antipads)
             history.append(self.log_path, record)
         except ERRORS as error:
             self.result.ChangeValue(str(error))
             return
         top, bottom = record["stub_lengths_mm"]
+        layer_openings = {opening["layer_id"]: opening for opening in record["plane_antipads"]}
+        measurements = [f"{layer.name} ({layer_openings[layer.layer_id]['net']})  ·  "
+                        f"{opening_label(layer_openings[layer.layer_id])}"
+                        for layer in stackup if layer.layer_id in layer_openings]
         self.result.ChangeValue(f"Estimated {result_label(record)}\n"
                                 f"Signal span {record['signal_length_mm']:.3f} mm  ·  "
-                                f"Stubs {top:.3f} / {bottom:.3f} mm  ·  εr {record['epsilon_r']:.3f}")
-        self.refresh_history()
+                                f"Stubs {top:.3f} / {bottom:.3f} mm  ·  εr {record['epsilon_r']:.3f}\n\n"
+                                + "\n".join(measurements))
+        self.refresh_history(plane_holes=plane_holes, measured_layers=layers)
 
-    def refresh_history(self, event=None):
+    def refresh_history(self, event=None, *, plane_holes=None, measured_layers=()):
         if self.log_path is None:
             self.set_history("Via history is available after the board is saved.", "")
             return
@@ -155,10 +168,22 @@ class ViaImpedancePanel(wx.Panel):
             ids = {via["uuid"] for record in records for via in record["vias"]}
             vias = board_adapter.read_vias(self.board, ids)
             stackup = board_adapter.read_stackup(self.board)
+            checks = [(record, stale_reasons(record, vias, stackup)) for record in records]
+            required = {layer for record, reasons in checks if not reasons
+                        for layer in measurement_layers(stackup, record["signal_layers"], record["reference_layers"])}
+            if required and not required.issubset(measured_layers):
+                plane_holes = board_adapter.read_plane_holes(self.board, required, self.plane_cache)
             lines = []
             stale = 0
-            for record in records:
-                reasons = stale_reasons(record, vias, stackup)
+            for record, reasons in checks:
+                if not reasons:
+                    members = [vias[via["uuid"]] for via in record["vias"]]
+                    try:
+                        antipads = measure_antipads(plane_holes, stackup, members, record["signal_layers"],
+                                                   record["reference_layers"])
+                        reasons = stale_reasons(record, vias, stackup, antipads)
+                    except ValueError as error:
+                        reasons = [str(error)]
                 if reasons:
                     stale += 1
                 lines.append((not reasons, f"{'Stale' if reasons else 'Current'}  ·  {result_label(record)}\n"

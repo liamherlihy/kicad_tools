@@ -1,12 +1,13 @@
 from dataclasses import replace
 import json
+from math import log, sqrt
 from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
 
 from plugins.kicad_tools.via_impedance import history
-from plugins.kicad_tools.via_impedance.model import Copper, Dielectric, Via, estimate, stale_reasons
+from plugins.kicad_tools.via_impedance.model import Antipad, Copper, Dielectric, Via, estimate, stale_reasons
 
 
 STACKUP = (
@@ -16,6 +17,7 @@ STACKUP = (
     Copper(4, "B.Cu", 35_000, (Dielectric(200_000, 4.0),)),
 )
 VIA = Via("via-a", 0, 0, "P", 250_000, 500_000, 1, 4)
+ANTIPADS = (Antipad(2, "VCC", (0.8,)), Antipad(3, "GND", (0.8,)))
 
 
 class ViaImpedanceTests(unittest.TestCase):
@@ -43,7 +45,8 @@ class ViaImpedanceTests(unittest.TestCase):
 
     def test_stale_when_either_pair_member_moves_or_stackup_changes(self):
         second = replace(VIA, uuid="via-b", net="N", x_nm=750_000)
-        record = estimate(STACKUP, [VIA, second], [1, 4], [2, 3], 0.7, 1.5)
+        pair_openings = (Antipad(2, "VCC", (0.7, 0.7)), Antipad(3, "GND", width_mm=0.7, length_mm=1.5))
+        record = estimate(STACKUP, [VIA, second], [1, 4], [2, 3], antipads=pair_openings)
         self.assertEqual(stale_reasons(record, {VIA.uuid: VIA, second.uuid: second}, STACKUP), [])
         moved = replace(second, x_nm=800_000)
         changed = (*STACKUP[:3], replace(STACKUP[-1], thickness_nm=38_000))
@@ -51,15 +54,29 @@ class ViaImpedanceTests(unittest.TestCase):
                          ["stackup changed", "N via moved"])
         self.assertEqual(stale_reasons(record, {VIA.uuid: VIA}, STACKUP), ["N via missing"])
 
+    def test_unequal_plane_openings_are_weighted_individually(self):
+        openings = (Antipad(2, "VCC", (0.65,)), Antipad(3, "GND", (0.9,)))
+        record = estimate(STACKUP, [VIA], [1, 4], [2, 3], antipads=openings)
+        expected = 30 * sqrt(log(0.65 / 0.25) * log(0.9 / 0.25))
+        self.assertAlmostEqual(record["per_via_ohms"], expected)
+        self.assertEqual([item["diameters_mm"] for item in record["plane_antipads"]], [[0.65], [0.9]])
+        self.assertEqual(stale_reasons(record, {VIA.uuid: VIA}, STACKUP, ANTIPADS), ["plane antipads changed"])
+        reverse = estimate(STACKUP, [VIA], [4, 1], [3, 2], antipads=openings)
+        self.assertAlmostEqual(reverse["per_via_ohms"], expected)
+
+    def test_manual_records_need_recalculation_with_measured_openings(self):
+        record = estimate(STACKUP, [VIA], [1, 4], [2, 3], 0.8)
+        self.assertEqual(stale_reasons(record, {VIA.uuid: VIA}, STACKUP), ["impedance model changed"])
+
     def test_history_preserves_old_calculations_and_reads_latest(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "Board.via-impedance.sqlite3"
             self.assertEqual(history.latest(path), [])
-            record = estimate(STACKUP, [VIA], [1, 4], [2, 3], 0.8)
+            record = estimate(STACKUP, [VIA], [1, 4], [2, 3], antipads=ANTIPADS)
             history.append(path, record)
             self.assertEqual(history.latest(path), [record])
             moved = replace(VIA, x_nm=1)
-            updated = estimate(STACKUP, [moved], [1, 4], [2, 3], 0.9)
+            updated = estimate(STACKUP, [moved], [1, 4], [2, 3], antipads=ANTIPADS)
             history.append(path, updated)
             self.assertEqual(history.latest(path), [updated])
             self.assertEqual(stale_reasons(history.latest(path)[0], {moved.uuid: moved}, STACKUP), [])
